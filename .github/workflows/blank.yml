@@ -1,94 +1,78 @@
 
-name: Build OKRA CARE APK
+name: OKRA CARE - Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build and Package APK
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout project
+        uses: actions/checkout@v4
 
-      - name: Extract project
+      - name: Extract Android project
         run: |
           unzip -q OKRA-CARE-Android-Project-UI.zip -d .
           test -f OkraCare/settings.gradle.kts
+          test -f OkraCare/app/build.gradle.kts
+          test -f OkraCare/app/src/main/java/com/okracare/app/MainActivity.kt
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Configure Android SDK
         run: |
-          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
-          echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Install SDK
+      - name: Install Android SDK
         run: |
           yes | sdkmanager --licenses
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Align Java and Kotlin targets
+      - name: Fix AppCompat import
         working-directory: OkraCare
         shell: bash
         run: |
-          if [ -f app/build.gradle.kts ]; then
-            cat >> app/build.gradle.kts <<'EOF'
-
-          android {
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          }
-
-          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          EOF
-          elif [ -f app/build.gradle ]; then
-            cat >> app/build.gradle <<'EOF'
-
-          android {
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-
-          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          EOF
-          else
-            echo "App Gradle file not found"
+          FILE="app/src/main/java/com/okracare/app/MainActivity.kt"
+          sed -i '/^[[:space:]]*import androidx\.appcompat\./d' "$FILE"
+          if grep -q 'import androidx.appcompat' "$FILE"; then
+            echo "AppCompat import still exists"
             exit 1
           fi
 
-      - name: Build APK
+      - name: Build Android APK
         working-directory: OkraCare
-        run: gradle assembleDebug --stacktrace
+        run: |
+          gradle --no-daemon clean assembleDebug --stacktrace
 
       - name: Verify APK
-        run: test -s OkraCare/app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          APK="OkraCare/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
